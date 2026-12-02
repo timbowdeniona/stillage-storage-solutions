@@ -172,3 +172,14 @@ body {
   color: #0f2342;
   text-decoration: underline 2px solid #145da0;
 }
+
+/* Modern Web Guidance (dialog): prevent underlying page scroll inside modal dialogs */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(15, 35, 66, 0.55);
+}

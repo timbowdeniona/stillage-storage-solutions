@@ -16,6 +16,8 @@
     "ga4:setup": "node scripts/setup-ga4.mjs"
   },
   "dependencies": {
+    "@neon/config": "^1.14.14",
+    "@neon/env": "^2.1.17",
     "drizzle-orm": "^1.0.0-beta.22",
     "lucide-react": "^0.468.0",
     "next": "^15.1.0",

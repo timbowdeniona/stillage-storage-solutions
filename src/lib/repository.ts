@@ -5,10 +5,23 @@ import {
   orders,
   users,
   type AnalyticsEventRecord,
+  type FulfilmentStatus,
+  type OrderFulfilmentEvent,
   type OrderItemRecord,
+  type OrderNotificationRecord,
   type OrderRecord,
+  type OrderShippingAddress,
   type UserRecord,
 } from '../../db/schema';
+import {
+  deduplicateFulfilmentEvents,
+  deduplicateNotificationRecords,
+  deriveDefaultFulfilmentStatus,
+  deriveLegacyOrderStatus,
+  estimatePalletCount,
+  isOrderNeedsAction,
+  normalizeFulfilmentStatus,
+} from './orderFulfilment';
 import {
   buildSeedAnalyticsEvents,
   buildSeedOrders,
@@ -52,6 +65,21 @@ export interface CreateOrderInput {
   postcode: string;
   deliveryZone?: string | null;
   requiresTailLift?: boolean;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  shippingAddressJson?: OrderShippingAddress | null;
+  deliveryNotes?: string | null;
+  palletCount?: number;
+  fulfilmentStatus?: FulfilmentStatus;
+  carrierName?: string | null;
+  consignmentNumber?: string | null;
+  trackingUrl?: string | null;
+  estimatedDeliveryDate?: string | null;
+  internalNotes?: string | null;
+  adminAcknowledgedAt?: Date | null;
+  fulfilmentEventsJson?: OrderFulfilmentEvent[];
+  notificationsJson?: OrderNotificationRecord[];
+  createdAt?: Date;
 }
 
 export interface OrderStatusPatch {
@@ -62,6 +90,43 @@ export interface OrderStatusPatch {
   invoiceNumber?: string | null;
   hostedInvoiceUrl?: string | null;
   invoicePdfUrl?: string | null;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  shippingAddressJson?: OrderShippingAddress | null;
+  deliveryNotes?: string | null;
+  fulfilmentStatus?: FulfilmentStatus;
+  appendEvent?: Omit<OrderFulfilmentEvent, 'id' | 'timestamp'> & {
+    id?: string;
+    timestamp?: string;
+  };
+}
+
+export interface UpdateOrderFulfilmentInput {
+  actorEmail: string;
+  fulfilmentStatus?: FulfilmentStatus;
+  markPaid?: boolean;
+  acknowledge?: boolean;
+  carrierName?: string | null;
+  consignmentNumber?: string | null;
+  trackingUrl?: string | null;
+  estimatedDeliveryDate?: string | null;
+  internalNotes?: string | null;
+  deliveryNotes?: string | null;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  shippingAddressJson?: OrderShippingAddress | null;
+  note?: string | null;
+}
+
+export interface AdminOrderQueueSummary {
+  needsActionCount: number;
+  awaitingPaymentCount: number;
+  workshopCount: number;
+  readyForDispatchCount: number;
+  dispatchedCount: number;
+  deliveredCount: number;
+  onHoldCount: number;
+  totalCount: number;
 }
 
 export interface CustomerCountsResult {
@@ -167,6 +232,26 @@ function sortEventsNewestFirst(rows: AnalyticsEventRecord[]): AnalyticsEventReco
   });
 }
 
+function buildFulfilmentEvent(
+  event: Omit<OrderFulfilmentEvent, 'id' | 'timestamp'> & {
+    id?: string;
+    timestamp?: string;
+  },
+  now: Date
+): OrderFulfilmentEvent {
+  return {
+    id:
+      event.id ||
+      `evt-${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: event.timestamp || now.toISOString(),
+    actorEmail: event.actorEmail,
+    action: event.action,
+    fromStatus: event.fromStatus ?? null,
+    toStatus: event.toStatus ?? null,
+    note: event.note ?? null,
+  };
+}
+
 function buildOrderPatchFields(
   status: string,
   now: Date,
@@ -192,9 +277,61 @@ function buildOrderPatchFields(
     if (patch.invoiceNumber !== undefined) updateFields.invoiceNumber = patch.invoiceNumber;
     if (patch.hostedInvoiceUrl !== undefined) updateFields.hostedInvoiceUrl = patch.hostedInvoiceUrl;
     if (patch.invoicePdfUrl !== undefined) updateFields.invoicePdfUrl = patch.invoicePdfUrl;
+    if (patch.contactName !== undefined) updateFields.contactName = patch.contactName;
+    if (patch.contactPhone !== undefined) updateFields.contactPhone = patch.contactPhone;
+    if (patch.shippingAddressJson !== undefined) {
+      updateFields.shippingAddressJson = patch.shippingAddressJson;
+    }
+    if (patch.deliveryNotes !== undefined) updateFields.deliveryNotes = patch.deliveryNotes;
+    if (patch.fulfilmentStatus !== undefined) {
+      updateFields.fulfilmentStatus = patch.fulfilmentStatus;
+    }
   }
 
   return updateFields;
+}
+
+function applyPatchToOrderRecord(
+  existing: OrderRecord,
+  status: string,
+  now: Date,
+  patch?: OrderStatusPatch
+): Partial<OrderRecord> {
+  const fields = buildOrderPatchFields(status, now, patch);
+
+  // Preserve forward progress if order was already dispatched/delivered
+  const existingStatus = existing.status.toLowerCase();
+  if (
+    status === 'paid' &&
+    (existingStatus === 'dispatched' || existingStatus === 'delivered')
+  ) {
+    fields.status = existing.status;
+  }
+
+  if (patch?.fulfilmentStatus) {
+    const existingFulfilment = normalizeFulfilmentStatus(existing.fulfilmentStatus);
+    if (
+      existingFulfilment &&
+      existingFulfilment !== 'awaiting_payment' &&
+      patch.fulfilmentStatus === 'queued_workshop'
+    ) {
+      fields.fulfilmentStatus = existingFulfilment;
+    }
+  }
+
+  if (patch?.appendEvent) {
+    const currentEvents = deduplicateFulfilmentEvents(
+      Array.isArray(existing.fulfilmentEventsJson) ? existing.fulfilmentEventsJson : []
+    );
+    const alreadyRecorded = currentEvents.some(
+      (evt) => evt.action.trim() === patch.appendEvent!.action.trim()
+    );
+    fields.fulfilmentEventsJson = alreadyRecorded
+      ? currentEvents
+      : [...currentEvents, buildFulfilmentEvent(patch.appendEvent, now)];
+  }
+
+  return fields;
 }
 
 export async function upsertUserOnSignIn(input: UpsertUserOnSignInInput): Promise<UserRecord> {
@@ -344,6 +481,10 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderRecord>
   const normalizedEmail = normalizeEmail(input.customerEmail);
   const normalizedPostcode = input.postcode.trim().toUpperCase();
   const now = new Date();
+  const createdAt = input.createdAt ?? now;
+  const resolvedStatus = input.status ?? 'pending';
+  const resolvedFulfilmentStatus =
+    input.fulfilmentStatus ?? deriveDefaultFulfilmentStatus(input.paymentMode, resolvedStatus);
 
   let resolvedUserId = input.userId ?? null;
   if (input.userId === undefined && normalizedEmail) {
@@ -358,7 +499,7 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderRecord>
     companyName: input.companyName ?? null,
     purchaseOrderNumber: input.purchaseOrderNumber ?? null,
     paymentMode: input.paymentMode,
-    status: input.status ?? 'pending',
+    status: resolvedStatus,
     stripeSessionId: input.stripeSessionId ?? null,
     stripeInvoiceId: input.stripeInvoiceId ?? null,
     invoiceNumber: input.invoiceNumber ?? null,
@@ -373,7 +514,29 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderRecord>
     postcode: normalizedPostcode,
     deliveryZone: input.deliveryZone ?? null,
     requiresTailLift: Boolean(input.requiresTailLift),
-    createdAt: now,
+    contactName: input.contactName ?? null,
+    contactPhone: input.contactPhone ?? null,
+    shippingAddressJson: input.shippingAddressJson ?? null,
+    deliveryNotes: input.deliveryNotes ?? null,
+    palletCount: input.palletCount ?? estimatePalletCount(input.totalUnits),
+    fulfilmentStatus: resolvedFulfilmentStatus,
+    carrierName: input.carrierName ?? null,
+    consignmentNumber: input.consignmentNumber ?? null,
+    trackingUrl: input.trackingUrl ?? null,
+    estimatedDeliveryDate: input.estimatedDeliveryDate ?? null,
+    dispatchedAt:
+      resolvedFulfilmentStatus === 'dispatched' || resolvedFulfilmentStatus === 'delivered'
+        ? createdAt
+        : null,
+    deliveredAt: resolvedFulfilmentStatus === 'delivered' ? createdAt : null,
+    internalNotes: input.internalNotes ?? null,
+    adminAcknowledgedAt: input.adminAcknowledgedAt ?? null,
+    adminNotifiedAt: null,
+    customerConfirmedAt: null,
+    dispatchNotifiedAt: null,
+    fulfilmentEventsJson: input.fulfilmentEventsJson ?? [],
+    notificationsJson: input.notificationsJson ?? [],
+    createdAt,
     updatedAt: now,
   };
 
@@ -406,6 +569,11 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderRecord>
             postcode: values.postcode,
             deliveryZone: values.deliveryZone,
             requiresTailLift: values.requiresTailLift,
+            contactName: values.contactName,
+            contactPhone: values.contactPhone,
+            shippingAddressJson: values.shippingAddressJson,
+            deliveryNotes: values.deliveryNotes,
+            palletCount: values.palletCount,
             updatedAt: now,
           },
         })
@@ -418,6 +586,15 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderRecord>
       if (existing) {
         Object.assign(existing, {
           ...values,
+          fulfilmentStatus: existing.fulfilmentStatus || values.fulfilmentStatus,
+          fulfilmentEventsJson:
+            existing.fulfilmentEventsJson?.length > 0
+              ? existing.fulfilmentEventsJson
+              : values.fulfilmentEventsJson,
+          notificationsJson:
+            existing.notificationsJson?.length > 0
+              ? existing.notificationsJson
+              : values.notificationsJson,
           createdAt: existing.createdAt,
           updatedAt: now,
         });
@@ -434,6 +611,28 @@ export async function createOrder(input: CreateOrderInput): Promise<OrderRecord>
   );
 }
 
+export async function getOrderByReference(orderReference: string): Promise<OrderRecord | null> {
+  const ref = orderReference.trim();
+  if (!ref) return null;
+
+  return withDbFallback(
+    'getOrderByReference',
+    async (db) => {
+      const rows = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.orderReference, ref))
+        .limit(1);
+      return rows[0] ?? null;
+    },
+    () => {
+      const store = getMemoryStore();
+      const found = store.orders.find((o) => o.orderReference === ref);
+      return found ? { ...found } : null;
+    }
+  );
+}
+
 export async function updateOrderStatusByStripeSession(
   stripeSessionId: string,
   status: string,
@@ -443,15 +642,23 @@ export async function updateOrderStatusByStripeSession(
   if (!sessionId) return null;
 
   const now = new Date();
-  const updateFields = buildOrderPatchFields(status, now, patch);
 
   return withDbFallback(
     'updateOrderStatusByStripeSession',
     async (db) => {
+      const existingRows = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.stripeSessionId, sessionId))
+        .limit(1);
+      const existing = existingRows[0];
+      if (!existing) return null;
+
+      const updateFields = applyPatchToOrderRecord(existing, status, now, patch);
       const rows = await db
         .update(orders)
         .set(updateFields)
-        .where(eq(orders.stripeSessionId, sessionId))
+        .where(eq(orders.id, existing.id))
         .returning();
       return rows[0] ?? null;
     },
@@ -459,6 +666,7 @@ export async function updateOrderStatusByStripeSession(
       const store = getMemoryStore();
       const existing = store.orders.find((o) => o.stripeSessionId === sessionId);
       if (!existing) return null;
+      const updateFields = applyPatchToOrderRecord(existing, status, now, patch);
       Object.assign(existing, updateFields);
       return { ...existing };
     }
@@ -474,15 +682,23 @@ export async function updateOrderStatusByStripeInvoice(
   if (!invoiceId) return null;
 
   const now = new Date();
-  const updateFields = buildOrderPatchFields(status, now, patch);
 
   return withDbFallback(
     'updateOrderStatusByStripeInvoice',
     async (db) => {
+      const existingRows = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.stripeInvoiceId, invoiceId))
+        .limit(1);
+      const existing = existingRows[0];
+      if (!existing) return null;
+
+      const updateFields = applyPatchToOrderRecord(existing, status, now, patch);
       const rows = await db
         .update(orders)
         .set(updateFields)
-        .where(eq(orders.stripeInvoiceId, invoiceId))
+        .where(eq(orders.id, existing.id))
         .returning();
       return rows[0] ?? null;
     },
@@ -490,7 +706,278 @@ export async function updateOrderStatusByStripeInvoice(
       const store = getMemoryStore();
       const existing = store.orders.find((o) => o.stripeInvoiceId === invoiceId);
       if (!existing) return null;
+      const updateFields = applyPatchToOrderRecord(existing, status, now, patch);
       Object.assign(existing, updateFields);
+      return { ...existing };
+    }
+  );
+}
+
+function computeFulfilmentUpdateFields(
+  existing: OrderRecord,
+  input: UpdateOrderFulfilmentInput,
+  now: Date
+): Partial<OrderRecord> {
+  const currentFulfilment =
+    normalizeFulfilmentStatus(existing.fulfilmentStatus) ??
+    deriveDefaultFulfilmentStatus(existing.paymentMode, existing.status);
+
+  let nextFulfilment = input.fulfilmentStatus ?? currentFulfilment;
+  let nextStatus = existing.status;
+
+  if (input.markPaid) {
+    const normalizedCurrent = existing.status.trim().toLowerCase();
+    nextStatus =
+      normalizedCurrent === 'dispatched' || normalizedCurrent === 'delivered'
+        ? existing.status
+        : 'paid';
+    if (!input.fulfilmentStatus && currentFulfilment === 'awaiting_payment') {
+      nextFulfilment = 'queued_workshop';
+    }
+  }
+
+  if (input.fulfilmentStatus) {
+    nextStatus = deriveLegacyOrderStatus(nextStatus, nextFulfilment);
+  }
+
+  const updateFields: Partial<OrderRecord> = {
+    status: nextStatus,
+    fulfilmentStatus: nextFulfilment,
+    updatedAt: now,
+  };
+
+  if (input.acknowledge || input.fulfilmentStatus || input.markPaid) {
+    if (!existing.adminAcknowledgedAt) {
+      updateFields.adminAcknowledgedAt = now;
+    }
+  }
+
+  if (nextFulfilment === 'dispatched' && !existing.dispatchedAt) {
+    updateFields.dispatchedAt = now;
+  }
+  if (nextFulfilment === 'delivered' && !existing.deliveredAt) {
+    updateFields.deliveredAt = now;
+    if (!existing.dispatchedAt) {
+      updateFields.dispatchedAt = now;
+    }
+  }
+
+  if (input.carrierName !== undefined) {
+    updateFields.carrierName = input.carrierName ? input.carrierName.trim() : null;
+  }
+  if (input.consignmentNumber !== undefined) {
+    updateFields.consignmentNumber = input.consignmentNumber
+      ? input.consignmentNumber.trim()
+      : null;
+  }
+  if (input.trackingUrl !== undefined) {
+    updateFields.trackingUrl = input.trackingUrl ? input.trackingUrl.trim() : null;
+  }
+  if (input.estimatedDeliveryDate !== undefined) {
+    updateFields.estimatedDeliveryDate = input.estimatedDeliveryDate
+      ? input.estimatedDeliveryDate.trim()
+      : null;
+  }
+  if (input.internalNotes !== undefined) {
+    updateFields.internalNotes = input.internalNotes ? input.internalNotes.trim() : null;
+  }
+  if (input.deliveryNotes !== undefined) {
+    updateFields.deliveryNotes = input.deliveryNotes ? input.deliveryNotes.trim() : null;
+  }
+  if (input.contactName !== undefined) {
+    updateFields.contactName = input.contactName ? input.contactName.trim() : null;
+  }
+  if (input.contactPhone !== undefined) {
+    updateFields.contactPhone = input.contactPhone ? input.contactPhone.trim() : null;
+  }
+  if (input.shippingAddressJson !== undefined) {
+    updateFields.shippingAddressJson = input.shippingAddressJson;
+    if (input.shippingAddressJson?.postalCode?.trim()) {
+      updateFields.postcode = input.shippingAddressJson.postalCode.trim().toUpperCase();
+    }
+  }
+
+  const existingEvents = Array.isArray(existing.fulfilmentEventsJson)
+    ? existing.fulfilmentEventsJson
+    : [];
+  const nextEvents = [...existingEvents];
+
+  if (input.markPaid) {
+    nextEvents.push(
+      buildFulfilmentEvent(
+        {
+          actorEmail: input.actorEmail,
+          action: '30-Day B2B Proforma marked Paid (BACS / Manual Settlement)',
+          fromStatus: currentFulfilment,
+          toStatus: nextFulfilment,
+          note: input.note ?? null,
+        },
+        now
+      )
+    );
+  } else if (nextFulfilment !== currentFulfilment) {
+    nextEvents.push(
+      buildFulfilmentEvent(
+        {
+          actorEmail: input.actorEmail,
+          action: `Stage updated to ${nextFulfilment}`,
+          fromStatus: currentFulfilment,
+          toStatus: nextFulfilment,
+          note: input.note ?? null,
+        },
+        now
+      )
+    );
+  } else if (input.acknowledge && !existing.adminAcknowledgedAt) {
+    nextEvents.push(
+      buildFulfilmentEvent(
+        {
+          actorEmail: input.actorEmail,
+          action: 'Order acknowledged by Admin',
+          fromStatus: currentFulfilment,
+          toStatus: nextFulfilment,
+          note: input.note ?? null,
+        },
+        now
+      )
+    );
+  } else if (
+    input.carrierName !== undefined ||
+    input.consignmentNumber !== undefined ||
+    input.internalNotes !== undefined ||
+    input.note
+  ) {
+    nextEvents.push(
+      buildFulfilmentEvent(
+        {
+          actorEmail: input.actorEmail,
+          action: 'Fulfilment & freight details updated',
+          fromStatus: currentFulfilment,
+          toStatus: nextFulfilment,
+          note:
+            input.note ||
+            (input.consignmentNumber ? `Consignment: ${input.consignmentNumber}` : null),
+        },
+        now
+      )
+    );
+  }
+
+  updateFields.fulfilmentEventsJson = nextEvents;
+  return updateFields;
+}
+
+export async function updateOrderFulfilment(
+  orderReference: string,
+  input: UpdateOrderFulfilmentInput
+): Promise<OrderRecord | null> {
+  const ref = orderReference.trim();
+  if (!ref) return null;
+  const now = new Date();
+
+  return withDbFallback(
+    'updateOrderFulfilment',
+    async (db) => {
+      const existingRows = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.orderReference, ref))
+        .limit(1);
+      const existing = existingRows[0];
+      if (!existing) return null;
+
+      const fields = computeFulfilmentUpdateFields(existing, input, now);
+      const rows = await db
+        .update(orders)
+        .set(fields)
+        .where(eq(orders.id, existing.id))
+        .returning();
+      return rows[0] ?? null;
+    },
+    () => {
+      const store = getMemoryStore();
+      const existing = store.orders.find((o) => o.orderReference === ref);
+      if (!existing) return null;
+      const fields = computeFulfilmentUpdateFields(existing, input, now);
+      Object.assign(existing, fields);
+      return { ...existing };
+    }
+  );
+}
+
+export async function appendOrderNotifications(
+  orderReference: string,
+  records: OrderNotificationRecord[],
+  timestamps?: {
+    adminNotifiedAt?: Date;
+    customerConfirmedAt?: Date;
+    dispatchNotifiedAt?: Date;
+  }
+): Promise<OrderRecord | null> {
+  const ref = orderReference.trim();
+  if (!ref) return null;
+  if (records.length === 0 && !timestamps) {
+    return getOrderByReference(ref);
+  }
+
+  const now = new Date();
+
+  return withDbFallback(
+    'appendOrderNotifications',
+    async (db) => {
+      const existingRows = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.orderReference, ref))
+        .limit(1);
+      const existing = existingRows[0];
+      if (!existing) return null;
+
+      const currentLogs = Array.isArray(existing.notificationsJson)
+        ? existing.notificationsJson
+        : [];
+      const updateSet: Partial<OrderRecord> = {
+        notificationsJson: deduplicateNotificationRecords([...currentLogs, ...records]),
+        updatedAt: now,
+      };
+      if (timestamps?.adminNotifiedAt && !existing.adminNotifiedAt) {
+        updateSet.adminNotifiedAt = timestamps.adminNotifiedAt;
+      }
+      if (timestamps?.customerConfirmedAt && !existing.customerConfirmedAt) {
+        updateSet.customerConfirmedAt = timestamps.customerConfirmedAt;
+      }
+      if (timestamps?.dispatchNotifiedAt) {
+        updateSet.dispatchNotifiedAt = timestamps.dispatchNotifiedAt;
+      }
+
+      const rows = await db
+        .update(orders)
+        .set(updateSet)
+        .where(eq(orders.id, existing.id))
+        .returning();
+      return rows[0] ?? null;
+    },
+    () => {
+      const store = getMemoryStore();
+      const existing = store.orders.find((o) => o.orderReference === ref);
+      if (!existing) return null;
+      const currentLogs = Array.isArray(existing.notificationsJson)
+        ? existing.notificationsJson
+        : [];
+      existing.notificationsJson = deduplicateNotificationRecords([
+        ...currentLogs,
+        ...records,
+      ]);
+      if (timestamps?.adminNotifiedAt && !existing.adminNotifiedAt) {
+        existing.adminNotifiedAt = timestamps.adminNotifiedAt;
+      }
+      if (timestamps?.customerConfirmedAt && !existing.customerConfirmedAt) {
+        existing.customerConfirmedAt = timestamps.customerConfirmedAt;
+      }
+      if (timestamps?.dispatchNotifiedAt) {
+        existing.dispatchNotifiedAt = timestamps.dispatchNotifiedAt;
+      }
+      existing.updatedAt = now;
       return { ...existing };
     }
   );
@@ -552,6 +1039,65 @@ export async function listAllOrders(): Promise<OrderRecord[]> {
       return sortOrdersNewestFirst(store.orders).map((order) => ({ ...order }));
     }
   );
+}
+
+export function computeAdminOrderQueueSummary(rows: OrderRecord[]): AdminOrderQueueSummary {
+  let needsActionCount = 0;
+  let awaitingPaymentCount = 0;
+  let workshopCount = 0;
+  let readyForDispatchCount = 0;
+  let dispatchedCount = 0;
+  let deliveredCount = 0;
+  let onHoldCount = 0;
+
+  for (const order of rows) {
+    if (isOrderNeedsAction(order)) {
+      needsActionCount += 1;
+    }
+    const stage =
+      normalizeFulfilmentStatus(order.fulfilmentStatus) ??
+      deriveDefaultFulfilmentStatus(order.paymentMode, order.status);
+
+    switch (stage) {
+      case 'awaiting_payment':
+        awaitingPaymentCount += 1;
+        break;
+      case 'queued_workshop':
+      case 'in_fabrication':
+        workshopCount += 1;
+        break;
+      case 'ready_for_dispatch':
+        readyForDispatchCount += 1;
+        break;
+      case 'dispatched':
+        dispatchedCount += 1;
+        break;
+      case 'delivered':
+        deliveredCount += 1;
+        break;
+      case 'on_hold':
+        onHoldCount += 1;
+        break;
+      default:
+        break;
+    }
+  }
+
+  return {
+    needsActionCount,
+    awaitingPaymentCount,
+    workshopCount,
+    readyForDispatchCount,
+    dispatchedCount,
+    deliveredCount,
+    onHoldCount,
+    totalCount: rows.length,
+  };
+}
+
+export async function getAdminOrderQueueSummary(): Promise<AdminOrderQueueSummary> {
+  const rows = await listAllOrders();
+  return computeAdminOrderQueueSummary(rows);
 }
 
 export async function getCustomerCounts(since?: Date): Promise<CustomerCountsResult> {

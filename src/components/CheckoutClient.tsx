@@ -77,6 +77,11 @@ export function CheckoutClient() {
   const [companyName, setCompanyName] = useState<string>('');
   const [customerEmail, setCustomerEmail] = useState<string>('');
   const [purchaseOrderNumber, setPurchaseOrderNumber] = useState<string>('');
+  const [contactName, setContactName] = useState<string>('');
+  const [contactPhone, setContactPhone] = useState<string>('');
+  const [addressLine1, setAddressLine1] = useState<string>('');
+  const [addressCity, setAddressCity] = useState<string>('');
+  const [deliveryNotes, setDeliveryNotes] = useState<string>('');
   const [emailError, setEmailError] = useState<string | null>(null);
 
   // Stripe Embedded Checkout state
@@ -104,18 +109,24 @@ export function CheckoutClient() {
   const hasUserEditedCompanyRef = useRef<boolean>(false);
   const hasUserEditedEmailRef = useRef<boolean>(false);
   const hasUserEditedPostcodeRef = useRef<boolean>(false);
+  const hasUserEditedContactNameRef = useRef<boolean>(false);
+  const hasUserEditedContactPhoneRef = useRef<boolean>(false);
   const hasUserTouchedTailLiftRef = useRef<boolean>(false);
   const latestFieldsRef = useRef({
     companyName,
     customerEmail,
     deliveryPostcode,
     requiresTailLift,
+    contactName,
+    contactPhone,
   });
   latestFieldsRef.current = {
     companyName,
     customerEmail,
     deliveryPostcode,
     requiresTailLift,
+    contactName,
+    contactPhone,
   };
 
   const formIdPrefix = useId();
@@ -161,6 +172,13 @@ export function CheckoutClient() {
     if (!hasUserEditedEmailRef.current && !latestFieldsRef.current.customerEmail.trim()) {
       setCustomerEmail(authEmail);
     }
+    if (
+      session?.user?.name &&
+      !hasUserEditedContactNameRef.current &&
+      !latestFieldsRef.current.contactName.trim()
+    ) {
+      setContactName(session.user.name);
+    }
 
     let cancelled = false;
     const controller = new AbortController();
@@ -176,6 +194,7 @@ export function CheckoutClient() {
         const data = (await res.json()) as {
           profile?: {
             companyName?: string | null;
+            phone?: string | null;
             defaultPostcode?: string | null;
             defaultTailLift?: boolean;
           };
@@ -192,6 +211,14 @@ export function CheckoutClient() {
           !latestFieldsRef.current.companyName.trim()
         ) {
           setCompanyName(profile.companyName);
+        }
+
+        if (
+          profile.phone &&
+          !hasUserEditedContactPhoneRef.current &&
+          !latestFieldsRef.current.contactPhone.trim()
+        ) {
+          setContactPhone(profile.phone);
         }
 
         if (profile.defaultPostcode && !hasUserEditedPostcodeRef.current) {
@@ -286,6 +313,11 @@ export function CheckoutClient() {
           companyName: companyName.trim() || undefined,
           customerEmail: customerEmail.trim() || undefined,
           purchaseOrderNumber: purchaseOrderNumber.trim() || undefined,
+          contactName: contactName.trim() || undefined,
+          contactPhone: contactPhone.trim() || undefined,
+          addressLine1: addressLine1.trim() || undefined,
+          addressCity: addressCity.trim() || undefined,
+          deliveryNotes: deliveryNotes.trim() || undefined,
         }),
       });
 
@@ -440,6 +472,11 @@ export function CheckoutClient() {
           companyName: companyName.trim() || 'UK Trade Account',
           customerEmail: customerEmail.trim(),
           purchaseOrderNumber: purchaseOrderNumber.trim() || undefined,
+          contactName: contactName.trim() || undefined,
+          contactPhone: contactPhone.trim() || undefined,
+          addressLine1: addressLine1.trim() || undefined,
+          addressCity: addressCity.trim() || undefined,
+          deliveryNotes: deliveryNotes.trim() || undefined,
         }),
       });
 
@@ -907,6 +944,111 @@ export function CheckoutClient() {
                   onChange={(e) => setPurchaseOrderNumber(e.target.value)}
                   placeholder="Optional: PO-2026-884"
                   className="w-full px-3 py-2.5 border border-steel-200 rounded-sm font-mono text-xs focus:outline-none focus:border-stillage-blue"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-steel-200">
+              <div>
+                <label
+                  htmlFor={`${formIdPrefix}-contact-name`}
+                  className="block font-mono text-xs font-bold text-steel-900 mb-1.5"
+                >
+                  Site / Goods-In Contact Name
+                </label>
+                <input
+                  id={`${formIdPrefix}-contact-name`}
+                  type="text"
+                  name="name"
+                  autoComplete="name"
+                  value={contactName}
+                  onChange={(e) => {
+                    hasUserEditedContactNameRef.current = true;
+                    setContactName(e.target.value);
+                  }}
+                  placeholder="e.g. John Davies (Yard Manager)"
+                  className="w-full px-3 py-2.5 border border-steel-200 rounded-sm text-xs focus:outline-none focus:border-stillage-blue"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`${formIdPrefix}-contact-phone`}
+                  className="block font-mono text-xs font-bold text-steel-900 mb-1.5"
+                >
+                  Site Contact Phone (HGV Call-Ahead){' '}
+                  {paymentMode === 'b2b_proforma' && <span className="text-red-700">*</span>}
+                </label>
+                <input
+                  id={`${formIdPrefix}-contact-phone`}
+                  type="tel"
+                  name="tel"
+                  autoComplete="tel"
+                  required={paymentMode === 'b2b_proforma'}
+                  value={contactPhone}
+                  onChange={(e) => {
+                    hasUserEditedContactPhoneRef.current = true;
+                    setContactPhone(e.target.value);
+                  }}
+                  placeholder="e.g. 01978 800 500 or 07700 900123"
+                  className="w-full px-3 py-2.5 border border-steel-200 rounded-sm font-mono text-xs focus:outline-none focus:border-stillage-blue"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`${formIdPrefix}-address-line1`}
+                  className="block font-mono text-xs font-bold text-steel-900 mb-1.5"
+                >
+                  Delivery Street Address{' '}
+                  {paymentMode === 'b2b_proforma' && <span className="text-red-700">*</span>}
+                </label>
+                <input
+                  id={`${formIdPrefix}-address-line1`}
+                  type="text"
+                  name="address-line1"
+                  autoComplete="address-line1"
+                  required={paymentMode === 'b2b_proforma'}
+                  value={addressLine1}
+                  onChange={(e) => setAddressLine1(e.target.value)}
+                  placeholder="e.g. Unit 4, Redwither Industrial Estate"
+                  className="w-full px-3 py-2.5 border border-steel-200 rounded-sm text-xs focus:outline-none focus:border-stillage-blue"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`${formIdPrefix}-address-city`}
+                  className="block font-mono text-xs font-bold text-steel-900 mb-1.5"
+                >
+                  Town / City
+                </label>
+                <input
+                  id={`${formIdPrefix}-address-city`}
+                  type="text"
+                  name="address-level2"
+                  autoComplete="address-level2"
+                  value={addressCity}
+                  onChange={(e) => setAddressCity(e.target.value)}
+                  placeholder="e.g. Wrexham"
+                  className="w-full px-3 py-2.5 border border-steel-200 rounded-sm text-xs focus:outline-none focus:border-stillage-blue"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor={`${formIdPrefix}-delivery-notes`}
+                  className="block font-mono text-xs font-bold text-steel-900 mb-1.5"
+                >
+                  HGV Access / Goods-In Notes (Optional)
+                </label>
+                <input
+                  id={`${formIdPrefix}-delivery-notes`}
+                  type="text"
+                  value={deliveryNotes}
+                  onChange={(e) => setDeliveryNotes(e.target.value)}
+                  placeholder="e.g. Deliver between 08:00-15:30, report to Press Shop Gate 2"
+                  className="w-full px-3 py-2.5 border border-steel-200 rounded-sm text-xs focus:outline-none focus:border-stillage-blue"
                 />
               </div>
             </div>

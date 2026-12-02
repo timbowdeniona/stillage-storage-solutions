@@ -26,6 +26,11 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { formatGBP, useVat } from '@/context/VatContext';
+import {
+  FULFILMENT_STAGES,
+  normalizeFulfilmentStatus,
+  type OrderShippingAddress,
+} from '@/lib/orderFulfilment';
 import type { UserRole } from '@/lib/roles';
 import type { OrderItemRecord } from '../../db/schema';
 
@@ -67,6 +72,18 @@ export interface SerializedOrderRecord {
   postcode: string;
   deliveryZone: string | null;
   requiresTailLift: boolean;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  shippingAddressJson?: OrderShippingAddress | null;
+  deliveryNotes?: string | null;
+  palletCount?: number;
+  fulfilmentStatus?: string;
+  carrierName?: string | null;
+  consignmentNumber?: string | null;
+  trackingUrl?: string | null;
+  estimatedDeliveryDate?: string | null;
+  dispatchedAt?: string | null;
+  deliveredAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -120,7 +137,41 @@ function formatPaymentModeLabel(paymentMode: string): string {
   return paymentMode === 'b2b_proforma' ? '30-Day B2B Proforma' : 'Stripe Card';
 }
 
-function getOrderStatusConfig(status: string): { label: string; className: string } {
+function getOrderStatusConfig(status: string, fulfilmentStatus?: string): {
+  label: string;
+  className: string;
+} {
+  const stage = normalizeFulfilmentStatus(fulfilmentStatus);
+  if (stage === 'delivered') {
+    return {
+      label: 'Delivered (POD)',
+      className: 'bg-accent-teal text-surface-white',
+    };
+  }
+  if (stage === 'dispatched') {
+    return {
+      label: 'HGV Dispatched',
+      className: 'bg-stillage-blue text-surface-white',
+    };
+  }
+  if (stage === 'ready_for_dispatch') {
+    return {
+      label: 'Ready for Dispatch',
+      className: 'bg-accent-teal text-surface-white',
+    };
+  }
+  if (stage === 'in_fabrication') {
+    return {
+      label: 'In Fabrication',
+      className: 'bg-brand-navy text-surface-white',
+    };
+  }
+  if (stage === 'queued_workshop') {
+    return {
+      label: 'Queued for Workshop',
+      className: 'bg-stillage-blue text-surface-white',
+    };
+  }
   switch (status.toLowerCase()) {
     case 'paid':
       return {
@@ -569,12 +620,19 @@ export function AccountPortalClient({
             ) : (
               <div className="space-y-5">
                 {orders.map((order) => {
-                  const statusConfig = getOrderStatusConfig(order.status);
+                  const statusConfig = getOrderStatusConfig(
+                    order.status,
+                    order.fulfilmentStatus
+                  );
                   const orderTotalExVatPence = order.subtotalExVatPence + order.deliveryExVatPence;
                   const hasStripeInvoiceLinks = Boolean(
                     order.invoicePdfUrl || order.hostedInvoiceUrl
                   );
                   const lineItems = Array.isArray(order.itemsJson) ? order.itemsJson : [];
+                  const resolvedStage = normalizeFulfilmentStatus(order.fulfilmentStatus);
+                  const stageStep = resolvedStage
+                    ? FULFILMENT_STAGES[resolvedStage].stepIndex
+                    : 0;
 
                   return (
                     <article
@@ -670,6 +728,86 @@ export function AccountPortalClient({
                           </span>
                         </div>
                       </div>
+
+                      {/* Workshop & HGV Fulfilment Progress Bar */}
+                      {resolvedStage !== 'cancelled' && (
+                        <div className="px-5 py-3 border-b border-steel-200 bg-steel-50/70 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs font-mono">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {[
+                              { step: 0, label: 'Order Logged' },
+                              { step: 2, label: 'In Fabrication' },
+                              { step: 4, label: 'HGV Dispatched' },
+                              { step: 5, label: 'Delivered' },
+                            ].map((milestone, idx) => {
+                              const reached = stageStep >= milestone.step;
+                              return (
+                                <React.Fragment key={milestone.label}>
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-bold ${
+                                      reached
+                                        ? 'bg-accent-teal/10 text-accent-teal border-accent-teal/30'
+                                        : 'bg-surface-white text-steel-500 border-steel-200'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full ${
+                                        reached ? 'bg-accent-teal' : 'bg-steel-300'
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{milestone.label}</span>
+                                  </span>
+                                  {idx < 3 && (
+                                    <span className="text-steel-400" aria-hidden="true">
+                                      →
+                                    </span>
+                                  )}
+                                </React.Fragment>
+                              );
+                            })}
+                          </div>
+
+                          {(order.carrierName ||
+                            order.consignmentNumber ||
+                            order.estimatedDeliveryDate) && (
+                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-steel-800">
+                              {order.carrierName && (
+                                <span>
+                                  Haulier:{' '}
+                                  <strong className="text-brand-navy">{order.carrierName}</strong>
+                                </span>
+                              )}
+                              {order.consignmentNumber && (
+                                <span>
+                                  Consignment:{' '}
+                                  <strong className="text-brand-navy">
+                                    {order.consignmentNumber}
+                                  </strong>
+                                </span>
+                              )}
+                              {order.estimatedDeliveryDate && (
+                                <span>
+                                  Est. Delivery:{' '}
+                                  <strong className="text-brand-navy">
+                                    {formatUkDate(order.estimatedDeliveryDate)}
+                                  </strong>
+                                </span>
+                              )}
+                              {order.trackingUrl && (
+                                <a
+                                  href={order.trackingUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-stillage-blue font-bold hover:underline"
+                                >
+                                  <span>Track Consignment</span>
+                                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                </a>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {/* Line Items List */}
                       <div className="divide-y divide-steel-200">

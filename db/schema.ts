@@ -8,6 +8,19 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core';
+import type {
+  FulfilmentStatus,
+  OrderFulfilmentEvent,
+  OrderNotificationRecord,
+  OrderShippingAddress,
+} from '../src/lib/orderFulfilment';
+
+export type {
+  FulfilmentStatus,
+  OrderFulfilmentEvent,
+  OrderNotificationRecord,
+  OrderShippingAddress,
+};
 
 export interface OrderItemRecord {
   sku: string;
@@ -64,6 +77,31 @@ export const orders = pgTable(
     postcode: text('postcode').notNull(),
     deliveryZone: text('delivery_zone'),
     requiresTailLift: boolean('requires_tail_lift').notNull().default(false),
+    contactName: text('contact_name'),
+    contactPhone: text('contact_phone'),
+    shippingAddressJson: jsonb('shipping_address_json').$type<OrderShippingAddress | null>(),
+    deliveryNotes: text('delivery_notes'),
+    palletCount: integer('pallet_count').notNull().default(1),
+    fulfilmentStatus: text('fulfilment_status').notNull().default('awaiting_payment'),
+    carrierName: text('carrier_name'),
+    consignmentNumber: text('consignment_number'),
+    trackingUrl: text('tracking_url'),
+    estimatedDeliveryDate: text('estimated_delivery_date'),
+    dispatchedAt: timestamp('dispatched_at', { withTimezone: true }),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    internalNotes: text('internal_notes'),
+    adminAcknowledgedAt: timestamp('admin_acknowledged_at', { withTimezone: true }),
+    adminNotifiedAt: timestamp('admin_notified_at', { withTimezone: true }),
+    customerConfirmedAt: timestamp('customer_confirmed_at', { withTimezone: true }),
+    dispatchNotifiedAt: timestamp('dispatch_notified_at', { withTimezone: true }),
+    fulfilmentEventsJson: jsonb('fulfilment_events_json')
+      .$type<OrderFulfilmentEvent[]>()
+      .notNull()
+      .default([]),
+    notificationsJson: jsonb('notifications_json')
+      .$type<OrderNotificationRecord[]>()
+      .notNull()
+      .default([]),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -71,6 +109,7 @@ export const orders = pgTable(
     index('idx_orders_customer_email').on(table.customerEmail),
     index('idx_orders_user_id').on(table.userId),
     index('idx_orders_created_at').on(table.createdAt),
+    index('idx_orders_fulfilment_status').on(table.fulfilmentStatus),
   ]
 );
 

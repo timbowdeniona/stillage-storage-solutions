@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { resolveRequestOrigin, syncPaidCheckoutSession } from '@/lib/orderLifecycleSync';
 import { retrieveStripeCheckoutSession } from '@/lib/stripe';
 
 export async function GET(request: Request) {
@@ -14,6 +15,14 @@ export async function GET(request: Request) {
     }
 
     const session = await retrieveStripeCheckoutSession(sessionId);
+
+    if (session.payment_status === 'paid' || session.status === 'complete') {
+      try {
+        await syncPaidCheckoutSession(session, resolveRequestOrigin(request));
+      } catch (syncErr) {
+        console.warn('[checkout/session] Order sync warning:', syncErr);
+      }
+    }
 
     return NextResponse.json({
       id: session.id,
