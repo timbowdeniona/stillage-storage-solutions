@@ -1,5 +1,12 @@
 import { FINISH_OPTIONS, MOBILITY_OPTIONS, SEED_PRODUCTS } from '@/data/seedCatalog';
 import { calculateBasketSummary } from '@/lib/pricing';
+import {
+  deriveDefaultFulfilmentStatus,
+  type FulfilmentStatus,
+  type OrderFulfilmentEvent,
+  type OrderNotificationRecord,
+  type OrderShippingAddress,
+} from '@/lib/orderFulfilment';
 import type {
   AnalyticsEventRecord,
   OrderItemRecord,
@@ -125,6 +132,17 @@ interface SeedOrderSpec {
   requiresTailLift: boolean;
   daysAgo: number;
   hourUtc: number;
+  contactName: string;
+  contactPhone: string;
+  shippingAddress: OrderShippingAddress;
+  deliveryNotes?: string | null;
+  fulfilmentStatus?: FulfilmentStatus;
+  carrierName?: string | null;
+  consignmentNumber?: string | null;
+  trackingUrl?: string | null;
+  estimatedDeliveryDate?: string | null;
+  internalNotes?: string | null;
+  acknowledged?: boolean;
 }
 
 const SEED_ORDER_SPECS: SeedOrderSpec[] = [
@@ -150,6 +168,20 @@ const SEED_ORDER_SPECS: SeedOrderSpec[] = [
     requiresTailLift: false,
     daysAgo: 6,
     hourUtc: 10,
+    contactName: 'Tim Bowden',
+    contactPhone: '01978 800 512',
+    shippingAddress: {
+      recipientName: 'Tim Bowden',
+      line1: 'Unit 4, Redwither Business Park',
+      line2: 'Wrexham Industrial Estate',
+      city: 'Wrexham',
+      postalCode: 'LL13 9UG',
+      country: 'GB',
+    },
+    deliveryNotes: 'Deliver to Bay 2 Goods-In between 08:00 and 16:00.',
+    fulfilmentStatus: 'in_fabrication',
+    internalNotes: 'RAL 5010 powder coat batch #W-114. Forklift pockets welded.',
+    acknowledged: true,
   },
   {
     id: 2,
@@ -173,6 +205,19 @@ const SEED_ORDER_SPECS: SeedOrderSpec[] = [
     requiresTailLift: false,
     daysAgo: 14,
     hourUtc: 14,
+    contactName: 'Tim Bowden',
+    contactPhone: '01978 800 512',
+    shippingAddress: {
+      recipientName: 'Tim Bowden',
+      line1: 'Unit 4, Redwither Business Park',
+      line2: 'Wrexham Industrial Estate',
+      city: 'Wrexham',
+      postalCode: 'LL13 9UG',
+      country: 'GB',
+    },
+    deliveryNotes: 'Call warehouse desk 30 mins prior to arrival.',
+    fulfilmentStatus: 'awaiting_payment',
+    acknowledged: true,
   },
   {
     id: 3,
@@ -196,6 +241,23 @@ const SEED_ORDER_SPECS: SeedOrderSpec[] = [
     requiresTailLift: true,
     daysAgo: 26,
     hourUtc: 9,
+    contactName: 'Tim Bowden',
+    contactPhone: '01978 800 512',
+    shippingAddress: {
+      recipientName: 'Tim Bowden',
+      line1: 'Unit 4, Redwither Business Park',
+      line2: 'Wrexham Industrial Estate',
+      city: 'Wrexham',
+      postalCode: 'LL13 9UG',
+      country: 'GB',
+    },
+    deliveryNotes: 'Requires 18t tail-lift + pump truck for yard offloading.',
+    fulfilmentStatus: 'dispatched',
+    carrierName: 'Palletways UK',
+    consignmentNumber: 'PW-88492014',
+    trackingUrl: 'https://www.palletways.com/track-shipment',
+    internalNotes: '3 stacked HGV pallets strapped & edge-guarded.',
+    acknowledged: true,
   },
   {
     id: 4,
@@ -219,6 +281,19 @@ const SEED_ORDER_SPECS: SeedOrderSpec[] = [
     requiresTailLift: false,
     daysAgo: 2,
     hourUtc: 11,
+    contactName: 'Claire Henderson',
+    contactPhone: '0121 496 0321',
+    shippingAddress: {
+      recipientName: 'Claire Henderson',
+      line1: '18 Forge Industrial Estate',
+      line2: 'Coleshill',
+      city: 'Birmingham',
+      postalCode: 'B46 1AB',
+      country: 'GB',
+    },
+    deliveryNotes: 'Counterbalance forklift on site. Report to Press Shop Gate 3.',
+    fulfilmentStatus: 'queued_workshop',
+    acknowledged: false,
   },
   {
     id: 5,
@@ -242,6 +317,19 @@ const SEED_ORDER_SPECS: SeedOrderSpec[] = [
     requiresTailLift: true,
     daysAgo: 9,
     hourUtc: 15,
+    contactName: 'Callum MacLeod',
+    contactPhone: '0141 496 0780',
+    shippingAddress: {
+      recipientName: 'Callum MacLeod',
+      line1: 'Clyde Dock Compound B',
+      line2: 'Dumbarton Road',
+      city: 'Clydebank',
+      postalCode: 'G81 1AB',
+      country: 'GB',
+    },
+    deliveryNotes: 'Tail-lift offloading mandatory — no yard forklift on Mondays/Tuesdays.',
+    fulfilmentStatus: 'awaiting_payment',
+    acknowledged: false,
   },
   {
     id: 6,
@@ -265,6 +353,21 @@ const SEED_ORDER_SPECS: SeedOrderSpec[] = [
     requiresTailLift: false,
     daysAgo: 18,
     hourUtc: 13,
+    contactName: 'Hannah Whitaker',
+    contactPhone: '0114 496 0442',
+    shippingAddress: {
+      recipientName: 'Hannah Whitaker',
+      line1: 'Unit 9, Meadowhall Steel Park',
+      line2: 'Tinsley',
+      city: 'Sheffield',
+      postalCode: 'S9 2TN',
+      country: 'GB',
+    },
+    deliveryNotes: 'Side-loading overhead crane & 5t forklift available.',
+    fulfilmentStatus: 'dispatched',
+    carrierName: 'TPN - The Pallet Network',
+    consignmentNumber: 'TPN-4490127',
+    acknowledged: true,
   },
   {
     id: 7,
@@ -288,6 +391,21 @@ const SEED_ORDER_SPECS: SeedOrderSpec[] = [
     requiresTailLift: false,
     daysAgo: 23,
     hourUtc: 16,
+    contactName: 'Claire Henderson',
+    contactPhone: '0121 496 0321',
+    shippingAddress: {
+      recipientName: 'Claire Henderson',
+      line1: '18 Forge Industrial Estate',
+      line2: 'Coleshill',
+      city: 'Birmingham',
+      postalCode: 'B46 1AB',
+      country: 'GB',
+    },
+    deliveryNotes: 'Raw mill finish for in-house dip coating.',
+    fulfilmentStatus: 'delivered',
+    carrierName: 'Palletline',
+    consignmentNumber: 'PL-7710293',
+    acknowledged: true,
   },
 ];
 
@@ -331,6 +449,64 @@ function computeOrderFromSpec(spec: SeedOrderSpec, now: Date): OrderRecord {
   }));
 
   const timestamp = daysAgo(now, spec.daysAgo, spec.hourUtc, 20);
+  const fulfilmentStatus =
+    spec.fulfilmentStatus ?? deriveDefaultFulfilmentStatus(spec.paymentMode, spec.status);
+  const dispatchedAt =
+    fulfilmentStatus === 'dispatched' || fulfilmentStatus === 'delivered'
+      ? daysAgo(now, Math.max(0, spec.daysAgo - 2), 14, 0)
+      : null;
+  const deliveredAt =
+    fulfilmentStatus === 'delivered'
+      ? daysAgo(now, Math.max(0, spec.daysAgo - 3), 11, 30)
+      : null;
+  const estDelivery =
+    dispatchedAt !== null
+      ? daysAgo(now, Math.max(0, spec.daysAgo - 3), 12, 0).toISOString().slice(0, 10)
+      : spec.estimatedDeliveryDate ?? null;
+
+  const events: OrderFulfilmentEvent[] = [
+    {
+      id: `evt-seed-${spec.id}-1`,
+      timestamp: timestamp.toISOString(),
+      actorEmail: spec.customerEmail.trim().toLowerCase(),
+      action:
+        spec.paymentMode === 'b2b_proforma'
+          ? '30-Day B2B Proforma Invoice generated'
+          : 'Stripe Card Checkout completed',
+      fromStatus: null,
+      toStatus:
+        spec.paymentMode === 'b2b_proforma' ? 'awaiting_payment' : 'queued_workshop',
+      note: spec.purchaseOrderNumber ? `PO: ${spec.purchaseOrderNumber}` : null,
+    },
+  ];
+
+  if (spec.acknowledged && fulfilmentStatus !== 'awaiting_payment') {
+    events.push({
+      id: `evt-seed-${spec.id}-2`,
+      timestamp: daysAgo(now, Math.max(0, spec.daysAgo - 1), 9, 15).toISOString(),
+      actorEmail: 'timdbowden@gmail.com',
+      action: `Moved to ${fulfilmentStatus}`,
+      fromStatus: 'queued_workshop',
+      toStatus: fulfilmentStatus,
+      note: spec.carrierName
+        ? `Carrier: ${spec.carrierName}${spec.consignmentNumber ? ` (${spec.consignmentNumber})` : ''}`
+        : spec.internalNotes ?? null,
+    });
+  }
+
+  const notifications: OrderNotificationRecord[] = [
+    {
+      id: `notif-seed-${spec.id}-1`,
+      channel: 'slack',
+      eventType: spec.paymentMode === 'b2b_proforma' ? 'proforma_raised' : 'order_paid',
+      recipient: '#orders',
+      status: 'sent',
+      subject: `${spec.orderReference} (${summary.totalUnits} units)`,
+      providerId: 'seed-slack',
+      error: null,
+      createdAt: timestamp.toISOString(),
+    },
+  ];
 
   return {
     id: spec.id,
@@ -355,8 +531,29 @@ function computeOrderFromSpec(spec: SeedOrderSpec, now: Date): OrderRecord {
     postcode: summary.postcode,
     deliveryZone: summary.deliveryZone,
     requiresTailLift: summary.requiresTailLift,
+    contactName: spec.contactName,
+    contactPhone: spec.contactPhone,
+    shippingAddressJson: spec.shippingAddress,
+    deliveryNotes: spec.deliveryNotes ?? null,
+    palletCount: summary.palletCount,
+    fulfilmentStatus,
+    carrierName: spec.carrierName ?? null,
+    consignmentNumber: spec.consignmentNumber ?? null,
+    trackingUrl: spec.trackingUrl ?? null,
+    estimatedDeliveryDate: estDelivery,
+    dispatchedAt,
+    deliveredAt,
+    internalNotes: spec.internalNotes ?? null,
+    adminAcknowledgedAt: spec.acknowledged
+      ? daysAgo(now, Math.max(0, spec.daysAgo - 1), 9, 0)
+      : null,
+    adminNotifiedAt: timestamp,
+    customerConfirmedAt: timestamp,
+    dispatchNotifiedAt: dispatchedAt,
+    fulfilmentEventsJson: events,
+    notificationsJson: notifications,
     createdAt: timestamp,
-    updatedAt: timestamp,
+    updatedAt: dispatchedAt ?? timestamp,
   };
 }
 

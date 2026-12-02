@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   UK_VAT_RATE,
   getBulkDiscountPercentage,
@@ -183,7 +183,9 @@ export function VatProvider({ children }: { children: React.ReactNode }) {
     setBasket((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  const clearBasket = () => setBasket([]);
+  const clearBasket = useCallback(() => {
+    setBasket((prev) => (prev.length === 0 ? prev : []));
+  }, []);
 
   return (
     <VatContext.Provider

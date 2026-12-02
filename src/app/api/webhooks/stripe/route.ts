@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import {
-  updateOrderStatusByStripeInvoice,
-  updateOrderStatusByStripeSession,
-} from '@/lib/repository';
+  resolveRequestOrigin,
+  syncPaidCheckoutSession,
+  syncPaidStripeInvoice,
+} from '@/lib/orderLifecycleSync';
 import { verifyStripeWebhookSignature } from '@/lib/stripe';
 
 export async function POST(request: Request) {
@@ -27,25 +28,19 @@ export async function POST(request: Request) {
       };
     };
 
+    const origin = resolveRequestOrigin(request);
+
     switch (event.type) {
       case 'checkout.session.completed': {
         const session = event.data.object;
         const orderRef = session.metadata?.orderReference || session.id;
-        const sessionCustomerEmail =
-          typeof session.customer_details?.email === 'string' && session.customer_details.email.trim()
-            ? session.customer_details.email
-            : typeof session.customer_email === 'string' && session.customer_email.trim()
-              ? session.customer_email
-              : undefined;
 
         if (typeof session.id === 'string' && session.id.trim()) {
           try {
-            await updateOrderStatusByStripeSession(session.id, 'paid', {
-              customerEmail: sessionCustomerEmail,
-            });
+            await syncPaidCheckoutSession(session, origin);
           } catch (persistErr) {
             console.error(
-              `[Stripe Webhook] Failed to update order status for session ${session.id}:`,
+              `[Stripe Webhook] Failed to sync order status for session ${session.id}:`,
               persistErr
             );
           }
@@ -62,10 +57,10 @@ export async function POST(request: Request) {
 
         if (typeof invoice.id === 'string' && invoice.id.trim()) {
           try {
-            await updateOrderStatusByStripeInvoice(invoice.id, 'paid');
+            await syncPaidStripeInvoice(invoice, origin);
           } catch (persistErr) {
             console.error(
-              `[Stripe Webhook] Failed to update order status for invoice ${invoice.id}:`,
+              `[Stripe Webhook] Failed to sync order status for invoice ${invoice.id}:`,
               persistErr
             );
           }

@@ -8,6 +8,7 @@ import {
   BarChart3,
   CheckCircle2,
   ChevronRight,
+  ClipboardList,
   Clock,
   Download,
   ExternalLink,
@@ -865,6 +866,14 @@ export function AdminAnalyticsDashboard({
             </button>
 
             <Link
+              href="/admin/orders"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-stillage-blue hover:bg-stillage-blueLight text-surface-white text-xs sm:text-sm font-display font-bold transition-colors shadow-sm whitespace-nowrap"
+            >
+              <ClipboardList className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Orders &amp; Fulfilment</span>
+            </Link>
+
+            <Link
               href="/analytics-report"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-surface-white border border-steel-200 hover:border-stillage-blue text-brand-navy text-xs sm:text-sm font-display font-bold transition-colors whitespace-nowrap"
             >
@@ -1562,9 +1571,13 @@ export function AdminAnalyticsDashboard({
                     return (
                       <tr key={order.id} className="hover:bg-steel-50 transition-colors">
                         <td className="py-3.5 px-4 align-top whitespace-nowrap">
-                          <div className="font-mono font-bold text-xs text-brand-navy">
-                            {order.orderReference}
-                          </div>
+                          <Link
+                            href={`/admin/orders?ref=${encodeURIComponent(order.orderReference)}`}
+                            className="font-mono font-bold text-xs text-stillage-blue hover:text-brand-navy hover:underline inline-flex items-center gap-1"
+                          >
+                            <span>{order.orderReference}</span>
+                            <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                          </Link>
                           <div className="text-xs font-mono text-steel-600 mt-0.5 flex flex-wrap items-center gap-2">
                             <span>
                               {order.totalUnits} {order.totalUnits === 1 ? 'unit' : 'units'}

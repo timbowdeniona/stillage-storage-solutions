@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useId, useState } from 'react';
+import React, { Suspense, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -56,6 +56,7 @@ function CheckoutReturnContent() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<SessionDetailsResponse | null>(null);
+  const fetchedSessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!sessionId) {
@@ -63,6 +64,10 @@ function CheckoutReturnContent() {
       setLoading(false);
       return;
     }
+    if (fetchedSessionIdRef.current === sessionId) {
+      return;
+    }
+    fetchedSessionIdRef.current = sessionId;
 
     let active = true;
     fetch(`/api/checkout/session?session_id=${encodeURIComponent(sessionId)}`)

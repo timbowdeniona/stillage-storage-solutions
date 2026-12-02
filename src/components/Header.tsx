@@ -19,6 +19,7 @@ import {
   Package,
   BarChart3,
   LineChart,
+  ClipboardList,
 } from 'lucide-react';
 import { useVat } from '@/context/VatContext';
 import { useSiteContent } from '@/context/SiteContentContext';
@@ -42,6 +43,7 @@ export function Header() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [productsMenuOpen, setProductsMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [needsActionCount, setNeedsActionCount] = useState<number>(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [autocompleteOpen, setAutocompleteOpen] = useState(false);
   const [instantHits, setInstantHits] = useState<Product[]>([]);
@@ -58,6 +60,33 @@ export function Header() {
   const isAuthenticated = status === 'authenticated' && Boolean(session?.user);
   const isAdmin = session?.user?.role === 'admin';
   const accountDisplayName = session?.user?.name || session?.user?.email || 'Account';
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setNeedsActionCount(0);
+      return;
+    }
+
+    const controller = new AbortController();
+    fetch('/api/admin/orders/summary', {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          counts?: { needsActionCount?: number };
+        };
+        if (typeof data?.counts?.needsActionCount === 'number') {
+          setNeedsActionCount(data.counts.needsActionCount);
+        }
+      })
+      .catch(() => {
+        // Non-blocking badge fetch
+      });
+
+    return () => controller.abort();
+  }, [isAdmin]);
 
   // 180ms keystroke debounce
   useEffect(() => {
@@ -474,13 +503,21 @@ export function Header() {
                   {accountDisplayName}
                 </span>
                 <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider ${
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider ${
                     isAdmin
                       ? 'bg-accent-teal text-white'
                       : 'bg-steel-100 text-brand-navy border border-steel-200'
                   }`}
                 >
-                  {isAdmin ? 'ADMIN' : 'ACCOUNT'}
+                  <span>{isAdmin ? 'ADMIN' : 'ACCOUNT'}</span>
+                  {isAdmin && needsActionCount > 0 && (
+                    <span
+                      title={`${needsActionCount} order${needsActionCount === 1 ? '' : 's'} needing admin action`}
+                      className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-accent-amber text-white text-[9px]"
+                    >
+                      {needsActionCount}
+                    </span>
+                  )}
                 </span>
                 <ChevronDown className="w-3.5 h-3.5 text-steel-600 shrink-0" />
               </button>
@@ -516,6 +553,22 @@ export function Header() {
 
                     {isAdmin && (
                       <>
+                        <Link
+                          href="/admin/orders"
+                          role="menuitem"
+                          onClick={() => setAccountMenuOpen(false)}
+                          className="flex items-center justify-between gap-2.5 px-4 py-2 text-sm font-medium text-brand-navy hover:bg-steel-50 hover:text-stillage-blue transition-colors"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <ClipboardList className="w-4 h-4 text-accent-amber shrink-0" />
+                            <span>Orders &amp; Fulfilment</span>
+                          </span>
+                          {needsActionCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-accent-amber text-white font-mono text-[10px] font-bold">
+                              {needsActionCount}
+                            </span>
+                          )}
+                        </Link>
                         <Link
                           href="/admin/analytics"
                           role="menuitem"
@@ -698,6 +751,21 @@ export function Header() {
 
                 {isAdmin && (
                   <>
+                    <Link
+                      href="/admin/orders"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center justify-between gap-2.5 py-2 px-3 rounded-md font-display font-bold text-base text-brand-navy hover:bg-steel-50"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <ClipboardList className="w-4 h-4 text-accent-amber shrink-0" />
+                        <span>Orders &amp; Fulfilment</span>
+                      </span>
+                      {needsActionCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-accent-amber text-white font-mono text-xs font-bold">
+                          {needsActionCount}
+                        </span>
+                      )}
+                    </Link>
                     <Link
                       href="/admin/analytics"
                       onClick={() => setMobileMenuOpen(false)}
